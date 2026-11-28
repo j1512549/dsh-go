@@ -41,8 +41,8 @@ LOCKS="$HERE/locks"
 PY=(python3 -I "$HERE/lib/rtbuild.py")
 
 # ---- pinned inputs (override via environment; pinned hashes then must be updated too) ----
-RUNTIME_REVISION="${RUNTIME_REVISION:-r15}"  # r14 + per-family DNS under PRoot, input recovery, session deletion and upload resolver fixes, title and boot cache work; DSH as r12
-DSH_VERSION="${DSH_VERSION:-0.2.2-rc.1}"
+RUNTIME_REVISION="${RUNTIME_REVISION:-r16}"  # r14 + per-family DNS under PRoot, input recovery, session deletion and upload resolver fixes, title and boot cache work; DSH as r12
+DSH_VERSION="${DSH_VERSION:-0.2.2-rc.5}"
 NODE_VERSION="${NODE_VERSION:-24.22.1}"
 # pnpm runs DSH's plugin installs (pluginManager / `dsh plugin`); the version the DSH repo pins.
 PNPM_VERSION="${PNPM_VERSION:-11.28.5}"
@@ -463,6 +463,8 @@ PYEOF
   log "patching DSH (runtime/patches, pinned for $DSH_VERSION)"
   "${PY[@]}" patch-dsh --prefix "$prefix" --dsh-version "$DSH_VERSION" --target android --patches "$HERE/patches" \
     --out "$work/dsh-patches.json" --target-report "$work/dsh-patch-target.json" >&2
+  log "applying extra bundle edits (runtime/patches-extra)"
+  node "$HERE/patches-extra/apply.mjs" "$prefix" >&2
   local bridge="$work/dsh-go-bridge"
   install_bridge "$npm_cpu" "$work/bridge-prefix" "$bridge"
   local bridge_version

@@ -15,6 +15,10 @@ val keyProps = Properties().apply {
 // Debug builds use the release key only when it is all there; they are never the build
 // that should stop over a half-filled key.properties.
 // A password may be nothing but spaces; a path or an alias may not.
+// The installed package name. The released app is dsh_app; these rc.5 builds install as
+// their own package so they sit next to it, with their own data dir.
+val appPackageId = "io.github.ccch1mneyyy.dsh_ppp"
+
 val hasWholeReleaseKey = listOf("storeFile", "keyAlias").all { !keyProps.getProperty(it).isNullOrBlank() } &&
     listOf("storePassword", "keyPassword").all { !keyProps.getProperty(it).isNullOrEmpty() } &&
     file(keyProps.getProperty("storeFile")).exists()
@@ -32,7 +36,7 @@ abstract class SideShortcuts : DefaultTask() {
 
     @TaskAction
     fun write() {
-        val main = "android:targetPackage=\"io.github.ccch1mneyyy.dsh_app\""
+        val main = "android:targetPackage=\"$appPackageId\""
         val text = source.get().asFile.readText()
         check(main in text) { "shortcuts.xml no longer names the package as $main" }
         val out = outputDir.get().asFile.resolve("xml")
@@ -72,7 +76,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.ccch1mneyyy.dsh_app"
+        applicationId = appPackageId
         if (sideBuild) applicationIdSuffix = sideSuffix
         manifestPlaceholders["appLabel"] = if (sideBuild) "DSH Go 测试" else "DSH Go"
         // java.nio.file (symlinks while unpacking the rootfs) needs API 26.
