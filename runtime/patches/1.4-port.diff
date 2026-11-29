@@ -934,7 +934,7 @@
  					this.dependencies.onExtensionsOmitted?.({
  						provider: options.provider,
  						model: options.model,
-@@ -2296,14 +2421,14 @@
+@@ -2296,14 +2421,17 @@
  						model: options.model,
  						error
  					});
@@ -947,27 +947,44 @@
  				signal.throwIfAborted();
  				dshGoRecall.guardFetch(options);
 -				const response = await fetch(`${messagesApiRoot(connection.baseURL)}/messages`, {
-+				const response = await companionAuxiliaryFetch(auxiliary, `${messagesApiRoot(connection.baseURL)}/messages`, {
++				const physical = { observer: void 0 };
++				let observationError;
++				try {
++					const response = await companionChatFetch(chat, physical, auxiliary, `${messagesApiRoot(connection.baseURL)}/messages`, {
  					method: "POST",
  					signal,
  					body: extensions.payload,
-@@ -2320,6 +2445,7 @@
+@@ -2318,8 +2446,10 @@
+ 						"x-deepseek-harness-user-id": this.dependencies.resolveUserId(),
+ 						...options.sessionId === void 0 ? {} : { "x-deepseek-harness-session-id": String(options.sessionId) },
  						...requestIdentity.purpose === "compaction" ? { "x-deepseek-harness-compact": "1" } : {}
- 					}
- 				});
-+				auxiliary?.observer.observe({ type: "http", status: response.status });
+-					}
+-				});
++						}
++					});
++					auxiliary?.observer.observe({ type: "http", status: response.status });
++					dshGoRecall.chatObserve(physical.observer, "observe", { type: "http", status: response.status });
  				if (!response.ok) {
  					const text = await response.text();
  					let raw;
-@@ -2337,7 +2463,7 @@
+@@ -2337,8 +2467,16 @@
  				}
  				await extensions.accept();
  				if (response.body === null) throw new LlmError("DeepSeek Messages returned no response body", "EMPTY_RESPONSE");
 -				yield* translate(parseSse(response.body, activity), options.model);
 +				yield* translate(parseSse(response.body, activity), options.model, auxiliary, chat);
  				return;
++			} catch (error) {
++				observationError = error;
++				throw error;
++			} finally {
++				const timedOut = timeoutOf(signal, "MESSAGES_IDLE") !== void 0;
++				const observedError = timedOut ? { code: "TIMEOUT" } : observationError instanceof LlmError ? observationError : observationError === void 0 ? void 0 : { code: "TRANSPORT" };
++				dshGoRecall.chatObserve(physical.observer, "close", void 0, observedError, signal.aborted && !timedOut);
++			}
  			}
  		} catch (error) {
+ 			if (auth.onRequestError !== void 0) {
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 @@ -1354,7 +1354,13 @@
@@ -1256,18 +1273,19 @@
  		adapters = (__runInitializers(this, _instanceExtraInitializers), /* @__PURE__ */ new Map());
  		directory = /* @__PURE__ */ new Map();
  		discoveries = /* @__PURE__ */ new Map();
-@@ -2590,6 +2607,202 @@
+@@ -2590,6 +2607,204 @@
  				}
  			});
  		}
 +		/** Keep every callable selected route; report observation limits honestly. */
 +		companionAuxiliaryCapability(provider) {
 +			const adapter = this.registration(provider).adapter;
++			const agent = Object.freeze({ v: 1, tools: "return-only", streaming: true });
 +			if (adapter.dshGoCompanionAuxiliary === true && typeof adapter.prepareCompanionAuxiliaryCall === "function") {
-+				return Object.freeze({ physicalDispatch: "fetch-invoked", rawUsage: "deepseek-messages-cumulative", maxPhysicalRequests: 1, noTools: true });
++				return Object.freeze({ physicalDispatch: "fetch-invoked", rawUsage: "deepseek-messages-cumulative", maxPhysicalRequests: 1, noTools: true, agent });
 +			}
 +			if (typeof adapter.prepareCall !== "function") return;
-+			return Object.freeze({ physicalDispatch: "unknown", rawUsage: "unavailable", maxPhysicalRequests: null, noTools: true });
++			return Object.freeze({ physicalDispatch: "unknown", rawUsage: "unavailable", maxPhysicalRequests: null, noTools: true, agent });
 +		}
 +		/** Optional screen pixels have a narrower contract than text auxiliary calls. */
 +		async companionScreenCapability(provider, model, signal) {
@@ -1336,11 +1354,12 @@
 +		/** Keep every callable selected route; report observation limits honestly. */
 +		companionAuxiliaryCapability(provider) {
 +			const adapter = this.registration(provider).adapter;
++			const agent = Object.freeze({ v: 1, tools: "return-only", streaming: true });
 +			if (adapter.dshGoCompanionAuxiliary === true && typeof adapter.prepareCompanionAuxiliaryCall === "function") {
-+				return Object.freeze({ physicalDispatch: "fetch-invoked", rawUsage: "deepseek-messages-cumulative", maxPhysicalRequests: 1, noTools: true });
++				return Object.freeze({ physicalDispatch: "fetch-invoked", rawUsage: "deepseek-messages-cumulative", maxPhysicalRequests: 1, noTools: true, agent });
 +			}
 +			if (typeof adapter.prepareCall !== "function") return;
-+			return Object.freeze({ physicalDispatch: "unknown", rawUsage: "unavailable", maxPhysicalRequests: null, noTools: true });
++			return Object.freeze({ physicalDispatch: "unknown", rawUsage: "unavailable", maxPhysicalRequests: null, noTools: true, agent });
 +		}
 +		/** Optional screen pixels have a narrower contract than text auxiliary calls. */
 +		async companionScreenCapability(provider, model, signal) {
@@ -1459,7 +1478,7 @@
  		registration(provider) {
  			const registration = this.adapters.get(provider);
  			if (!registration) throw new LlmError(`no adapter registered for provider "${provider}"`, "NO_ADAPTER");
-@@ -2638,7 +2851,7 @@
+@@ -2638,7 +2853,7 @@
  		* downstream consumer failures remain thrown plugin or consumer errors.
  		*/
  		async *adapterStream(options, prepared) {
@@ -1468,7 +1487,7 @@
  			try {
  				const registration = prepared?.registration ?? this.registration(options.provider);
  				const adapter = registration.adapter;
-@@ -2678,8 +2891,25 @@
+@@ -2678,8 +2893,25 @@
  					};
  					if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions);
  				}
@@ -1495,7 +1514,7 @@
  				yield adapterFailureChunk(error, options.signal);
  				return;
  			}
-@@ -2695,6 +2925,7 @@
+@@ -2695,6 +2927,7 @@
  						};
  					} catch (error) {
  						completed = true;
@@ -1503,7 +1522,7 @@
  						yield adapterFailureChunk(error, options.signal);
  						return;
  					}
-@@ -2702,12 +2933,17 @@
+@@ -2702,12 +2935,17 @@
  						completed = true;
  						return;
  					}
