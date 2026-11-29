@@ -42,6 +42,10 @@
           "after": "5c17683ae9c5dd277f82c5e233f1b3a326e82b2ee11f3e034af3b3d071b25781",
           "before": "6877e40f6a449582c3a314260715acb6a89928ffdd6e579b50753aa03455f1e3"
         },
+        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
+          "after": "e2f6c7cff57bbc4b82fea3ffde855ffb469a995d1618580a9d49170f19de76dd",
+          "before": "f7074f6394274183422e6d7121704f779b8b35dbdfd13b264a2460e55aa4dc1c"
+        },
         "node_modules/@deepseek-ai/dsh-llm/lib/index.js": {
           "after": "1267ed308746436798e5ca566b8e31008e22c283fc9ab6c438cff1db2d68e44b",
           "before": "e827b8523ca9cf9e402629e51ae589fd1ff34cd21b5e83eae81456e5334c2f24"
