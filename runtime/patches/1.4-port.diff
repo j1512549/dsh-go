@@ -970,7 +970,64 @@
  		} catch (error) {
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-@@ -1664,7 +1664,7 @@
+@@ -1354,7 +1354,13 @@
+ }
+ function appendAssistant(message, messages, toolNames, onReplayDegrade, prefixDigests) {
+ 	const assistant = toPiAssistant(message, onReplayDegrade, prefixDigests);
+-	for (const block of assistant.content) if (block.type === "toolCall") toolNames.set(brandString(block.id), block.name);
++	for (let index = 0; index < assistant.content.length; index++) {
++		const block = assistant.content[index];
++		if (block.type !== "toolCall") continue;
++		// OpenAI-compatible routes reject a replayed tool call whose name is empty.
++		if (block.name === "") assistant.content[index] = { ...block, name: "unknown" };
++		toolNames.set(brandString(assistant.content[index].id), assistant.content[index].name);
++	}
+ 	messages.push(assistant);
+ }
+ /** Append shared system, developer, and assistant roles; true when consumed. */
+@@ -1472,13 +1478,30 @@
+ * @returns harness counts with pi-ai's exact total; cache fields appear only
+ *   when non-zero (pi-ai reports zeros, not absence).
+ */
+-function mapUsage(usage) {
++function recordPiEvidence(usage, evidence) {
++	if (usage === null || typeof usage !== "object") return;
++	const set = (key, value) => { if (value !== void 0) evidence[key] = Number.isSafeInteger(value) && value >= 0 ? value : -1; };
++	set("inputTokens", usage.input);
++	set("outputTokens", usage.output);
++	set("cacheReadTokens", usage.cacheRead);
++	set("cacheWriteTokens", usage.cacheWrite);
++	evidence.hasNormalizedInput = true;
++}
++function mapUsage(usage, evidence) {
++	const reported = { ...(evidence ?? {}) };
++	delete reported.hasNormalizedInput;
++	if (evidence?.hasNormalizedInput === true) {
++		reported.inputTokens = usage.input;
++		reported.cacheReadTokens = usage.cacheRead;
++		reported.cacheWriteTokens = usage.cacheWrite;
++	}
+ 	return {
+ 		inputTokens: usage.input,
+ 		outputTokens: usage.output,
+ 		totalTokens: usage.totalTokens,
+ 		...usage.cacheRead > 0 ? { cacheReadTokens: usage.cacheRead } : {},
+-		...usage.cacheWrite > 0 ? { cacheWriteTokens: usage.cacheWrite } : {}
++		...usage.cacheWrite > 0 ? { cacheWriteTokens: usage.cacheWrite } : {},
++		...(evidence === void 0 ? {} : { reported })
+ 	};
+ }
+ const LEADING_HTTP_STATUS = /^[45]\d\d\b/;
+@@ -1575,7 +1598,7 @@
+ *   `MALFORMED_RESPONSE` when completed tool arguments are invalid. Length-limited
+ *   output retains its terminal reason so the assembler can discard incomplete calls.
+ */
+-async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest) {
++async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, usageEvidence) {
+ 	const toolIds = /* @__PURE__ */ new Map();
+ 	let argumentsError;
+ 	for await (const event of events) switch (event.type) {
+@@ -1664,16 +1687,17 @@
  				index: event.contentIndex,
  				block: {
  					type: "tool-call",
@@ -979,7 +1036,30 @@
  					name: event.toolCall.name,
  					arguments: JSON.stringify(event.toolCall.arguments)
  				}
-@@ -1986,7 +1986,76 @@
+ 			};
+ 			break;
+ 		case "done":
++			recordPiEvidence(event.message.usage, usageEvidence);
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.message.usage)
++				usage: mapUsage(event.message.usage, usageEvidence)
+ 			};
+ 			if (argumentsError !== void 0 && event.message.stopReason !== "length") throw new LlmError(argumentsError, "MALFORMED_RESPONSE");
+ 			yield {
+@@ -1683,9 +1707,10 @@
+ 			};
+ 			return;
+ 		case "error":
++			recordPiEvidence(event.error.usage, usageEvidence);
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.error.usage)
++				usage: mapUsage(event.error.usage, usageEvidence)
+ 			};
+ 			yield {
+ 				type: "finish",
+@@ -1986,7 +2011,76 @@
  * profiles, so a configuration change reaches the next request without a
  * restart; model descriptors come from the collection those profiles built.
  */
@@ -1056,7 +1136,7 @@
  	config;
  	snapshot;
  	constructor(config) {
-@@ -2083,23 +2152,43 @@
+@@ -2083,23 +2177,43 @@
  			...conversationUpdates(resolvedModel)
  		};
  	}
@@ -1103,7 +1183,7 @@
  			if (options.stop !== void 0) throw new LlmError("llm-pi-ai does not support GenerateOptions.stop", "UNSUPPORTED_OPTION");
  			const profile = this.profileOf(snapshot, options.provider);
  			const model = this.modelOf(snapshot, options.provider, options.model);
-@@ -2110,6 +2199,7 @@
+@@ -2110,6 +2224,7 @@
  				tools: [ANTHROPIC_TOOL_UPDATE_PLACEHOLDER, ...tools]
  			} : options;
  			const reasoning = resolveReasoningLevel(model, options.reasoningEffort ?? profile.reasoning);
@@ -1111,7 +1191,22 @@
  			const apiKey = await this.config.resolveApiKey(options.provider, profile);
  			const consumer = new AbortController();
  			const upstream = options.signal === void 0 ? consumer.signal : AbortSignal.any([options.signal, consumer.signal]);
-@@ -2163,6 +2253,8 @@
+@@ -2150,6 +2265,7 @@
+ 						count
+ 					});
+ 				});
++				const usageEvidence = {};
+ 				const iterator = toStreamChunks(snapshot.models.streamSimple(model, context, {
+ 					...profileOptions(profile, reasoning, apiKey),
+ 					...options.temperature === void 0 ? {} : { temperature: options.temperature },
+@@ -2157,12 +2273,14 @@
+ 					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
+ 					signal: watchdog.signal,
+ 					headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders)
+-				}), model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]();
++				}), model.contextWindow, options.signal, model.id, digest, usageEvidence)[Symbol.asyncIterator]();
+ 				let exhausted = false;
+ 				try {
  					while (true) {
  						const result = await watchdog.next(iterator);
  						if (result.done) {
