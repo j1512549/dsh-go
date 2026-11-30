@@ -141,20 +141,74 @@ def step_interface_page(root: Path, apply: bool) -> None:
 
 # --- things that are structural: verify, never rewrite ----------------------
 
-def step_turn_process(root: Path) -> None:
+def step_turn_process(root: Path, apply: bool) -> None:
+    """No GlobalKey across the settling/settled branches, measure via a captured context.
+
+    Upstream mounts the body under KeyedSubtree in one branch and under Padding
+    in the other. A GlobalKey moved between the two in the same frame trips
+    '_elements.contains(element)' and takes the whole chat subtree down.
+    """
     rel = root / "app/lib/ui/chat/widgets/turn_process.dart"
     if not rel.exists():
         raise Gap("turn_process.dart missing")
     text = read(rel)
-    missing = [m for m in ("BuildContext? _bodyContext", "probe.mounted") if m not in text]
-    if missing:
-        raise Gap(
-            "turn_process.dart lost the red-screen fix ("
-            + ", ".join(missing)
-            + "); re-port it by hand: no GlobalKey across KeyedSubtree/Padding,"
-            " measure through _bodyContext + Builder with a mounted guard"
-        )
-    report("turn_process.dart", "present")
+    if "_bodyContext" in text and "probe.mounted" in text:
+        report("turn_process.dart", "present")
+        return
+
+    decl_old = "  final _body = GlobalKey();\n"
+    decl_new = (
+        "  /// The measured body's build context. A [GlobalKey] cannot hold this slot:\n"
+        "  /// the settling and settled branches mount the body under different parents,\n"
+        "  /// and reparenting a GlobalKey in the same frame trips the framework's\n"
+        "  /// inactive-element assertion. A captured context has no such identity.\n"
+        "  BuildContext? _bodyContext;\n"
+    )
+    probe_old = "    final box = _body.currentContext?.findRenderObject() as RenderBox?;\n"
+    probe_new = (
+        "    final probe = _bodyContext;\n"
+        "    final box = probe != null && probe.mounted ? probe.findRenderObject() as RenderBox? : null;\n"
+    )
+    settle_old = "              child: KeyedSubtree(key: _body, child: body()),\n"
+    settle_new = (
+        "              child: Builder(builder: (context) {\n"
+        "                _bodyContext = context;\n"
+        "                return body();\n"
+        "              }),\n"
+    )
+    settled_old = (
+        "              child: Padding(\n"
+        "                key: _body,\n"
+        "                padding: const EdgeInsets.only(top: 4, bottom: 4),\n"
+        "                child: StreamThread(child: body()),\n"
+        "              ),\n"
+    )
+    settled_new = (
+        "              child: Padding(\n"
+        "                padding: const EdgeInsets.only(top: 4, bottom: 4),\n"
+        "                child: StreamThread(child: Builder(builder: (context) {\n"
+        "                  _bodyContext = context;\n"
+        "                  return body();\n"
+        "                })),\n"
+        "              ),\n"
+    )
+    for old, new, what in (
+        (decl_old, decl_new, "the _body GlobalKey"),
+        (probe_old, probe_new, "the measurement call"),
+        (settle_old, settle_new, "the settling branch"),
+        (settled_old, settled_new, "the settled branch"),
+    ):
+        if text.count(old) != 1:
+            raise Gap(
+                f"turn_process.dart: {what} changed shape; re-port the red-screen fix by hand"
+                " (no GlobalKey across the two branches, measure through a captured"
+                " context with a mounted guard)"
+            )
+        text = text.replace(old, new)
+    if not apply:
+        raise Gap("turn_process.dart needs the red-screen fix (run without --check)")
+    write(rel, text)
+    report("turn_process.dart", "applied")
 
 
 def step_error_text(root: Path, apply: bool) -> None:
@@ -302,7 +356,7 @@ def main() -> int:
         lambda: step_external_web(root, apply),
         lambda: step_mode_home(root, apply),
         lambda: step_interface_page(root, apply),
-        lambda: step_turn_process(root),
+        lambda: step_turn_process(root, apply),
         lambda: step_error_text(root, apply),
         lambda: step_error_log(root, apply),
         lambda: step_shortcuts(root, apply),

@@ -83,9 +83,15 @@ jobs:
           flutter pub get --enforce-lockfile
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
 
+      - name: Check our own App-shell changes survived
+        run: |
+          python3 tooling/app-overlay/apply.py --check
+          grep -q 'DSH_VERSION="${DSH_VERSION:-0.2.2-rc.5}"' runtime/build-runtime.sh
+          grep -q 'patches-extra/apply.mjs' runtime/build-runtime.sh
+
       - name: Analyze the touched sources
         working-directory: app
-        run: dart analyze lib/ui/web/ lib/ui/settings/interface_page.dart
+        run: dart analyze lib/ui/web/ lib/ui/settings/interface_page.dart lib/state/chat_error_text.dart lib/state/chat_state.dart lib/ui/chat/widgets/turn_process.dart
 
       - name: Build arm64 debug APK
         working-directory: app
