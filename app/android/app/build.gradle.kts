@@ -42,7 +42,7 @@ abstract class SideShortcuts : DefaultTask() {
         val out = outputDir.get().asFile.resolve("xml")
         out.mkdirs()
         out.resolve("shortcuts.xml").writeText(
-            text.replace(main, "android:targetPackage=\"io.github.ccch1mneyyy.dsh_app${suffix.get()}\""))
+            text.replace(main, "android:targetPackage=\"$appPackageId${suffix.get()}\""))
     }
 }
 

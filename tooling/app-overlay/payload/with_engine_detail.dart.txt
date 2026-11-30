@@ -1,0 +1,11 @@
+/// Diagnostic build only: append the engine's `reason` detail so a rejection
+/// such as `session/agent-busy` says why instead of just "busy".
+String _withEngineDetail(String text, Object error) {
+  if (error is! DshRemoteException) return text;
+  final raw = error.details['reason'];
+  if (raw == null) return text;
+  final detail = raw.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (detail.isEmpty) return text;
+  final clipped = detail.length > 220 ? '${detail.substring(0, 220)}…' : detail;
+  return '$text（engine: $clipped）';
+}
