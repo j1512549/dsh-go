@@ -28,6 +28,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      - name: Free disk space
+        run: |
+          df -h / | tail -1
+          # The runtime bundle (320 MB) plus its copy under app/build plus the
+          # npm/deb caches overflow the runner's root volume by the time
+          # assembleArm64Debug runs. These toolchains are not used here.
+          sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/share/dotnet /opt/ghc \
+                      /usr/local/share/boost /usr/share/swift /opt/az \
+                      /usr/local/lib/android/sdk/system-images
+          sudo apt-get clean
+          df -h / | tail -1
+
       - uses: actions/checkout@v4
 
       - name: JDK 17
@@ -76,6 +88,14 @@ jobs:
 
       - name: Verify the runtime bundle
         run: python3 -I tooling/check_runtime_bundle.py arm64
+
+      - name: Drop the build caches
+        run: |
+          # The downloads here re-fetch on the next run; the debug symbols are
+          # never packaged. Both are pure ballast for the APK build below.
+          rm -rf runtime/.cache runtime/.work runtime/out/*/debug
+          du -sh runtime/out/* 2>/dev/null | sort -h | tail -5
+          df -h / | tail -1
 
       - name: Pub get and local.properties
         working-directory: app
